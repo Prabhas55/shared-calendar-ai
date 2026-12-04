@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "shared-calendar": {
+      "command": "python",
+      "args": ["C:/path/to/shared-calendar-ai/mcp_server/server.py"],
+      "env": {
+        "BACKEND_URL": "https://YOUR-BACKEND.up.railway.app",
+        "CALENDAR_API_KEY": "THIS-USERS-KEY",
+        "DEFAULT_TZ": "Asia/Kolkata"
+      }
+    }
+  }
+}
