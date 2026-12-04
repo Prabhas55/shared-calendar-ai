@@ -1,0 +1,10 @@
+fastapi
+uvicorn[standard]
+google-api-python-client
+google-auth
+google-auth-oauthlib
+firebase-admin
+python-dotenv
+mcp
+pytest
+tzdata

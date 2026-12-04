@@ -1,0 +1,9 @@
+.env
+*.json.secret
+credentials.json
+token.json
+service-account*.json
+__pycache__/
+node_modules/
+.next/
+.venv/
