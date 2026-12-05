@@ -1,6 +1,7 @@
 """Thin wrapper over the Google Calendar API for ONE shared calendar."""
 from __future__ import annotations
 
+import threading
 from datetime import date, datetime, time
 from typing import Optional
 from zoneinfo import ZoneInfo
@@ -45,21 +46,31 @@ def to_event(item: dict) -> Event:
 
 
 class GoogleCalendarService:
-    def __init__(self, calendar_id: str, creds: Credentials):
+    def __init__(self, calendar_id: str, creds_factory):
         self.calendar_id = calendar_id
-        self.api = build("calendar", "v3", credentials=creds, cache_discovery=False)
+        self._creds_factory = creds_factory
+        self._local = threading.local()
+
+    @property
+    def api(self):
+        """httplib2 (used by googleapiclient) is NOT thread-safe, and FastAPI runs sync
+        endpoints in a thread pool. Give every thread its own client + credentials."""
+        if not hasattr(self._local, "api"):
+            self._local.api = build("calendar", "v3", credentials=self._creds_factory(), cache_discovery=False)
+        return self._local.api
 
     @classmethod
     def from_env(cls) -> "GoogleCalendarService":
-        creds = Credentials(
-            token=None,
-            refresh_token=env("GOOGLE_REFRESH_TOKEN"),
-            client_id=env("GOOGLE_CLIENT_ID"),
-            client_secret=env("GOOGLE_CLIENT_SECRET"),
-            token_uri="https://oauth2.googleapis.com/token",
-            scopes=SCOPES,
-        )  # access token is refreshed automatically on first call
-        return cls(env("SHARED_CALENDAR_ID"), creds)
+        def factory() -> Credentials:
+            return Credentials(
+                token=None,
+                refresh_token=env("GOOGLE_REFRESH_TOKEN"),
+                client_id=env("GOOGLE_CLIENT_ID"),
+                client_secret=env("GOOGLE_CLIENT_SECRET"),
+                token_uri="https://oauth2.googleapis.com/token",
+                scopes=SCOPES,
+            )  # access token is refreshed automatically on first call
+        return cls(env("SHARED_CALENDAR_ID"), factory)
 
     def list_events(self, start: datetime, end: datetime) -> list[Event]:
         out: list[Event] = []
@@ -73,7 +84,7 @@ class GoogleCalendarService:
                 orderBy="startTime",
                 pageToken=page,
                 maxResults=250,
-            ).execute()
+            ).execute(num_retries=3)
             out += [to_event(i) for i in res.get("items", []) if i.get("status") != "cancelled"]
             page = res.get("nextPageToken")
             if not page:
@@ -81,7 +92,7 @@ class GoogleCalendarService:
 
     def get_event(self, event_id: str) -> Event:
         try:
-            return to_event(self.api.events().get(calendarId=self.calendar_id, eventId=event_id).execute())
+            return to_event(self.api.events().get(calendarId=self.calendar_id, eventId=event_id).execute(num_retries=3))
         except HttpError as e:
             if e.resp.status in (404, 410):
                 raise NotFound(event_id)
@@ -95,7 +106,7 @@ class GoogleCalendarService:
             "end": {"dateTime": end.isoformat(), "timeZone": tz},
             "extendedProperties": {"private": {"owner": owner}},
         }
-        return to_event(self.api.events().insert(calendarId=self.calendar_id, body=body).execute())
+        return to_event(self.api.events().insert(calendarId=self.calendar_id, body=body).execute(num_retries=3))
 
     def update(self, event_id: str, title: Optional[str], start: Optional[datetime],
                end: Optional[datetime], tz: str, description: Optional[str]) -> Event:
@@ -109,7 +120,7 @@ class GoogleCalendarService:
         if end is not None:
             body["end"] = {"dateTime": end.isoformat(), "timeZone": tz}
         try:
-            return to_event(self.api.events().patch(calendarId=self.calendar_id, eventId=event_id, body=body).execute())
+            return to_event(self.api.events().patch(calendarId=self.calendar_id, eventId=event_id, body=body).execute(num_retries=3))
         except HttpError as e:
             if e.resp.status in (404, 410):
                 raise NotFound(event_id)
@@ -117,7 +128,7 @@ class GoogleCalendarService:
 
     def delete(self, event_id: str) -> None:
         try:
-            self.api.events().delete(calendarId=self.calendar_id, eventId=event_id).execute()
+            self.api.events().delete(calendarId=self.calendar_id, eventId=event_id).execute(num_retries=3)
         except HttpError as e:
             if e.resp.status in (404, 410):
                 raise NotFound(event_id)

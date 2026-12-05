@@ -30,6 +30,7 @@ export default function CalendarApp({ userName, email }: { userName: string; ema
   const [busy, setBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const range = useRef<{ start: string; end: string } | null>(null);
+  const fails = useRef(0);
 
   const load = useCallback(async () => {
     if (!range.current) return;
@@ -42,9 +43,13 @@ export default function CalendarApp({ userName, email }: { userName: string; ema
       if (res.status === 401) return signOut({ callbackUrl: "/" });
       if (!res.ok) throw new Error(`Load failed (${res.status})`);
       setEvents(await res.json());
+      fails.current = 0;
+      setError(null);
       setUpdated(new Date().toLocaleTimeString("en-IN", { timeZone: DISPLAY_TZ }));
     } catch (e: any) {
-      setError(e.message);
+      // ignore a single transient failure; the next poll retries in a few seconds
+      fails.current += 1;
+      if (fails.current >= 3) setError(e.message);
     }
   }, []);
 
